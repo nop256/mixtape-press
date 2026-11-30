@@ -33,7 +33,17 @@ https://www.youtube.com/watch?v=39h7ZJbRcsw
 3. Click **Download MP3s**. The activity panel shows each result and flags individual links that fail.
 4. Click **Open output folder** to find your tracks.
 
-To add tracks or retry failures, edit the playlist and run it again with the same output folder. Mixtape Press recognizes finished tracks by the YouTube video ID in filenames such as `Title [videoID].mp3`.
+## Download history
+
+Each output folder keeps a small text log named `.mixtape-press-history.txt`, with one YouTube video ID per completed download. A watch URL and a short share link for the same video count as one track. You can rerun a playlist after renaming, moving, or deleting an MP3 and the app will still skip that video. Failed and interrupted downloads can be retried.
+
+When you start a download or apply a batch rename, Mixtape Press also imports IDs from existing filenames such as `Title [videoID].mp3`. To intentionally download a second copy, choose a new output folder.
+
+## Batch rename MP3s
+
+Click **Batch rename…** for the selected output folder. The first preview removes square-bracketed groups, including the brackets. For example, `Night Drive [Live] [HOfdboHvshg].mp3` becomes `Night Drive.mp3`.
+
+You can also choose **Parentheses and their contents** or **Exact text**. Exact text is case-sensitive and removes every occurrence of the text you enter. Click **Preview** after changing the rule, review the original and proposed filenames, then click **Rename** to apply the ready rows. The preview flags empty names and naming conflicts so both originals are preserved. Renaming changes only filenames and keeps the audio and embedded tags intact.
 
 ## License
 

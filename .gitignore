@@ -4,3 +4,4 @@ __pycache__/
 *.mp3
 playlist.txt
 !/examples/playlist.txt
+.mixtape-press-history.txt

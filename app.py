@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from engine import run_batch
+from rename_dialog import RenameDialog
 
 
 DEFAULT_OUTPUT = Path.home() / "Music" / "Mixtape Press"
@@ -159,8 +160,11 @@ class Window(QWidget):
         self.start.clicked.connect(self._toggle)
         self.open_folder = QPushButton("Open output folder")
         self.open_folder.clicked.connect(self._open_output)
+        self.rename_files = QPushButton("Batch rename…")
+        self.rename_files.clicked.connect(self._rename_files)
         actions.addWidget(self.start)
         actions.addStretch()
+        actions.addWidget(self.rename_files)
         actions.addWidget(self.open_folder)
         layout.addLayout(actions)
         layout.addSpacing(4)
@@ -218,6 +222,7 @@ class Window(QWidget):
         self.output_value.set_value(str(self.output))
         self.start.setEnabled(self.worker is not None or self.playlist is not None)
         self.open_folder.setEnabled(self.output.is_dir())
+        self.rename_files.setEnabled(self.worker is None and self.output.is_dir())
         self.edit_playlist.setEnabled(self.worker is None and self.playlist is not None and self.playlist.is_file())
 
     def _browse_playlist(self):
@@ -261,6 +266,12 @@ class Window(QWidget):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output))):
             self.status.set_value(f"Could not open the folder. Its path is {self.output}")
 
+    def _rename_files(self):
+        if self.worker is None:
+            dialog = RenameDialog(self.output, self)
+            dialog.exec()
+            dialog.deleteLater()
+
     def _toggle(self):
         if self.worker is not None:
             self._request_stop()
@@ -281,6 +292,7 @@ class Window(QWidget):
         self.choose_playlist.setEnabled(False)
         self.edit_playlist.setEnabled(False)
         self.choose_output.setEnabled(False)
+        self.rename_files.setEnabled(False)
         self.start.setText("Stop download")
         self.worker = threading.Thread(target=self._run, args=(self.playlist, self.output))
         self.worker.start()

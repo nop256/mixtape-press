@@ -7,10 +7,11 @@ import re
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
@@ -18,7 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 
 Emit = Callable[[str, str], None]
 VIDEO_ID = r"[A-Za-z0-9_-]{11}"
-FILE_ID = re.compile(rf" \[({VIDEO_ID})\]\.mp3\Z")
+FILE_ID = re.compile(rf" \[({VIDEO_ID})\]\.(?i:mp3)\Z")
+HISTORY_FILENAME = ".mixtape-press-history.txt"
 
 
 def video_id(link: str) -> str:
@@ -57,18 +59,82 @@ def _lock_output(output: Path):
             fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError("Another batch is using this output folder.") from exc
-        yield
+        yield directory
     finally:
         os.close(directory)
 
 
-def _saved_files(output: Path) -> dict[str, Path]:
-    result = {}
-    for path in output.iterdir():
-        match = FILE_ID.search(path.name)
-        if match and path.is_file() and path.stat().st_size:
-            result[match[1]] = path
-    return result
+class DownloadHistory:
+    """A plain-text set for use while the output folder lock is held."""
+
+    def __init__(self, path: Path, directory_fd: int):
+        self.path = path
+        self._directory_fd = directory_fd
+        self._ids = {}
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError(f"Expected a regular file at {path}.")
+            for number, raw in enumerate(source, start=1):
+                identifier = raw.removesuffix(b"\n").removesuffix(b"\r").decode("ascii", "replace")
+                if not re.fullmatch(VIDEO_ID, identifier):
+                    raise ValueError(f"Invalid YouTube ID on line {number} of {path}.")
+                self._ids[identifier] = None
+
+    def __contains__(self, identifier):
+        return identifier in self._ids
+
+    def _record_all(self, identifiers: Iterable[str]):
+        new = sorted(set(identifiers) - self._ids.keys())
+        if not new and self.path.exists():
+            return
+        # A complete snapshot is published in one rename. Even a full disk or a
+        # crash during writing leaves the previous plain-text history readable.
+        pending = tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".mixtape-history-",
+                                              delete=False)
+        try:
+            with pending as stream:
+                for identifier in self._ids:
+                    stream.write(identifier.encode("ascii") + b"\n")
+                for identifier in new:
+                    stream.write(identifier.encode("ascii") + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(pending.name, self.path)
+            self._ids.update(dict.fromkeys(new))
+            os.fsync(self._directory_fd)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+
+    def record(self, identifier: str):
+        """Call after publishing a download or before stripping its ID from a filename."""
+        if not re.fullmatch(VIDEO_ID, identifier):
+            raise ValueError("Expected an 11-character YouTube video ID.")
+        if identifier not in self._ids:
+            self._record_all([identifier])
+
+
+@contextmanager
+def locked_library(output: Path):
+    """Lock, load history, and recover IDs from existing completed downloads."""
+    output = Path(output).expanduser().resolve()
+    with _lock_output(output) as directory_fd:
+        history = DownloadHistory(output / HISTORY_FILENAME, directory_fd)
+        recovered = set()
+        for path in output.iterdir():
+            match = FILE_ID.search(path.name)
+            if match and match[1] not in history:
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode) and info.st_size:
+                    recovered.add(match[1])
+        history._record_all(recovered)
+        yield history
 
 
 def _download(url: str, directory: Path, emit: Emit, stop: Event) -> None:
@@ -144,8 +210,7 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
     output = Path(output).expanduser().resolve()
     seen = set()
     saved = skipped = errors = 0
-    with Path(playlist).expanduser().open("rb") as source, _lock_output(output):
-        existing = _saved_files(output)
+    with Path(playlist).expanduser().open("rb") as source, locked_library(output) as history:
         for number, raw_line in enumerate(source, start=1):
             if stop.is_set():
                 break
@@ -172,10 +237,9 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
                 emit("skipped", f"Repeated link on line {number}")
                 continue
             seen.add(identifier)
-            previous = existing.get(identifier)
-            if previous is not None and previous.is_file() and previous.stat().st_size:
+            if identifier in history:
                 skipped += 1
-                emit("skipped", previous.name)
+                emit("skipped", f"Previously downloaded · {identifier}")
                 continue
             try:
                 with tempfile.TemporaryDirectory(dir=output, prefix=".mixtape-press-") as stage:
@@ -190,6 +254,13 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
                     if os.path.lexists(destination):
                         raise RuntimeError(f"A file already exists at {destination.name}. Move it aside to retry.")
                     track.rename(destination)
+                    try:
+                        history.record(identifier)
+                    except OSError as exc:
+                        raise RuntimeError(
+                            f"Saved {destination.name}. History update failed ({exc}). "
+                            "Leave the file in this folder and rerun the batch to restore its history."
+                        ) from exc
                 saved += 1
                 emit("saved", destination.name)
             except (RuntimeError, OSError) as exc:
