@@ -22,7 +22,6 @@ STARTER_PLAYLIST = Path.home() / "Documents" / "Mixtape Press" / "playlist.txt"
 LOG_LIMIT = 500
 
 STYLE = """
-QWidget { color: #21342c; }
 QWidget#window { background-color: #f6f6f0; }
 QFrame#masthead { background-color: #183e33; border-radius: 14px; }
 QLabel#title { color: #ffffff; font-size: 32px; font-weight: bold; }
@@ -384,9 +383,18 @@ def main():
     app.setApplicationName("Mixtape Press")
     app.setDesktopFileName("mixtape-press")
     app.setStyle("Fusion")
-    # Keep native dialogs legible when the workspace uses a dark system theme.
-    palette = app.style().standardPalette()
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#66776b"))
+    # The stylesheet uses light surfaces. Give Fusion controls the same base
+    # palette, including table rows, headers, selections and combo box popups.
+    palette = QPalette(QColor("#f6f6f0"))
+    role = QPalette.ColorRole
+    for text_role in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(text_role, QColor("#21342c"))
+        palette.setColor(QPalette.ColorGroup.Disabled, text_role, QColor("#5d6c60"))
+    palette.setColor(role.AlternateBase, QColor("#edf2ec"))
+    palette.setColor(role.Highlight, QColor("#285c46"))
+    palette.setColor(role.HighlightedText, QColor("#ffffff"))
+    palette.setColor(role.Accent, QColor("#285c46"))
+    palette.setColor(role.PlaceholderText, QColor("#5d6c60"))
     app.setPalette(palette)
     font = QFont()
     font.setFamilies(["Inter", "Adwaita Sans", "Noto Sans"])
