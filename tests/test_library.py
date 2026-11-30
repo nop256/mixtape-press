@@ -38,6 +38,7 @@ class LibraryTests(unittest.TestCase):
 
         with (
             patch.object(engine, "_download", side_effect=downloader),
+            patch.object(engine, "_fallback_title", return_value=""),
             patch.object(engine.importlib.util, "find_spec", return_value=True),
             patch.object(engine.shutil, "which", return_value="/usr/bin/tool"),
         ):

@@ -2,6 +2,7 @@
 
 import fcntl
 import importlib.util
+import json
 import os
 import re
 import selectors
@@ -13,9 +14,12 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
+from http.client import HTTPException
+from itertools import count
 from pathlib import Path
 from threading import Event
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import urlopen
 
 Emit = Callable[[str, str], None]
 VIDEO_ID = r"[A-Za-z0-9_-]{11}"
@@ -137,6 +141,22 @@ def locked_library(output: Path):
         yield history
 
 
+def _fallback_title(url: str) -> str:
+    """Try public video metadata when the downloader failed before emitting a title."""
+    query = urlencode({"url": url, "format": "json"})
+    limit = 16 * 1024
+    try:
+        with urlopen(f"https://www.youtube.com/oembed?{query}", timeout=3) as response:
+            body = response.read(limit + 1)
+        if len(body) > limit:
+            return ""
+        metadata = json.loads(body)
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return ""
+    title = metadata.get("title") if isinstance(metadata, dict) else None
+    return title.strip() if isinstance(title, str) else ""
+
+
 def _download(url: str, directory: Path, emit: Emit, stop: Event) -> None:
     command = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
@@ -148,6 +168,7 @@ def _download(url: str, directory: Path, emit: Emit, stop: Event) -> None:
         "--output", "%(title).160B [%(id)s].%(ext)s",
         "--newline", "--color", "never", "--progress", "--progress-delta", "0.5",
         "--progress-template", "download:PERCENT %(progress._percent_str)s",
+        "--print", "pre_process:[TITLE] %(.{track,title})j",
         "--print", "before_dl:[DOWNLOADING]", "--print", "post_process:[CONVERTING]",
         "--", url,
     ]
@@ -157,7 +178,18 @@ def _download(url: str, directory: Path, emit: Emit, stop: Event) -> None:
     def handle(line: bytes) -> None:
         nonlocal last_error
         message = line.decode("utf-8", "replace").strip()
-        if message.startswith("PERCENT "):
+        if message.startswith("[TITLE] "):
+            try:
+                metadata = json.loads(message.removeprefix("[TITLE] "))
+            except json.JSONDecodeError:
+                return
+            if isinstance(metadata, dict):
+                for field in ("track", "title"):
+                    title = metadata.get(field)
+                    if isinstance(title, str) and title.strip():
+                        emit("title", title.strip())
+                        break
+        elif message.startswith("PERCENT "):
             percent = message.removeprefix("PERCENT ").strip().removesuffix("%")
             if re.fullmatch(r"\d+(?:\.\d+)?", percent):
                 emit("progress", percent)
@@ -200,6 +232,28 @@ def _download(url: str, directory: Path, emit: Emit, stop: Event) -> None:
             raise RuntimeError(last_error or f"The downloader exited with code {process.returncode}.")
 
 
+def _save_failed_links(output: Path, failures: dict[str, str]) -> Path:
+    # A previous report can itself be the input playlist for this batch.
+    for number in count(1):
+        suffix = "" if number == 1 else f"-{number}"
+        path = output / f"failed-links{suffix}.txt"
+        try:
+            report = path.open("x", encoding="utf-8", errors="replace")
+        except FileExistsError:
+            continue
+        try:
+            with report:
+                for link, title in failures.items():
+                    title = " ".join(title.split())
+                    if title:
+                        report.write(f"# {title}\n")
+                    report.write(f"{link}\n")
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+
+
 def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
     """Emit UI events as items finish. Invalid or inaccessible links are per-item errors."""
     if importlib.util.find_spec("yt_dlp") is None:
@@ -209,7 +263,17 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
             raise RuntimeError(f"Install FFmpeg with {tool} available on PATH.")
     output = Path(output).expanduser().resolve()
     seen = set()
+    failures: dict[str, str] = {}
     saved = skipped = errors = 0
+    title = ""
+
+    def download_event(kind: str, value: str) -> None:
+        nonlocal title
+        if kind == "title":
+            title = value
+        else:
+            emit(kind, value)
+
     with Path(playlist).expanduser().open("rb") as source, locked_library(output) as history:
         for number, raw_line in enumerate(source, start=1):
             if stop.is_set():
@@ -228,6 +292,8 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
             except ValueError as exc:
                 emit("track", f"Line {number}")
                 emit("error", f"Line {number}: {exc}")
+                if re.fullmatch(r"(?:https?://|(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)/)\S+", line, re.I):
+                    failures[line] = ""
                 errors += 1
                 continue
             url = f"https://www.youtube.com/watch?v={identifier}"
@@ -241,9 +307,11 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
                 skipped += 1
                 emit("skipped", f"Previously downloaded · {identifier}")
                 continue
+            title = ""
+            published = None
             try:
                 with tempfile.TemporaryDirectory(dir=output, prefix=".mixtape-press-") as stage:
-                    _download(url, Path(stage), emit, stop)
+                    _download(url, Path(stage), download_event, stop)
                     if stop.is_set():
                         break
                     tracks = list(Path(stage).glob("*.mp3"))
@@ -254,22 +322,38 @@ def run_batch(playlist: Path, output: Path, emit: Emit, stop: Event) -> None:
                     if os.path.lexists(destination):
                         raise RuntimeError(f"A file already exists at {destination.name}. Move it aside to retry.")
                     track.rename(destination)
+                    published = destination
                     try:
                         history.record(identifier)
                     except OSError as exc:
                         raise RuntimeError(
-                            f"Saved {destination.name}. History update failed ({exc}). "
+                            f"History update failed ({exc}). "
                             "Leave the file in this folder and rerun the batch to restore its history."
                         ) from exc
                 saved += 1
                 emit("saved", destination.name)
             except (RuntimeError, OSError) as exc:
+                if published is not None:
+                    saved += 1
+                    emit("saved", f"{published.name} · {exc}")
+                    continue
+                if stop.is_set():
+                    break
                 errors += 1
                 emit("error", f"Line {number}: {exc}")
+                failures[line] = title or _fallback_title(url)
     if stop.is_set():
         heading = "Stopped"
     elif not (saved or skipped or errors):
         heading = "No links found"
     else:
         heading = "Finished"
-    emit("summary", f"{heading} · {saved} saved · {skipped} skipped · {errors} failed")
+    summary = f"{heading} · {saved} saved · {skipped} skipped · {errors} failed"
+    if failures:
+        try:
+            report = _save_failed_links(output, failures)
+        except OSError as exc:
+            summary += f"\nCould not write the failed-links file: {exc}"
+        else:
+            emit("failure_report", str(report))
+    emit("summary", summary)

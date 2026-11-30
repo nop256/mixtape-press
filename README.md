@@ -33,6 +33,10 @@ https://www.youtube.com/watch?v=39h7ZJbRcsw
 3. Click **Download MP3s**. The activity panel shows each result and flags individual links that fail.
 4. Click **Open output folder** to find your tracks.
 
+### Retry failed downloads
+
+If any links fail, click **Open failure report** in the activity panel. Mixtape Press saves `failed-links.txt` in the output folder, adding a number such as `failed-links-2.txt` for later batches. Each entry contains the original link with the song or video title on a `#` comment line above it when available. Choose the report with **Choose file…** to retry just those links.
+
 ## Download history
 
 Each output folder keeps a small text log named `.mixtape-press-history.txt`, with one YouTube video ID per completed download. A watch URL and a short share link for the same video count as one track. You can rerun a playlist after renaming, moving, or deleting an MP3 and the app will still skip that video. Failed and interrupted downloads can be retried.

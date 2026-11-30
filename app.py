@@ -114,6 +114,7 @@ class Window(QWidget):
         self.totals = {}
         self.current_track = ""
         self.last_detail = ""
+        self.failure_report = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
@@ -136,7 +137,7 @@ class Window(QWidget):
         rows.setContentsMargins(16, 11, 16, 11)
         rows.setSpacing(10)
         self.edit_playlist = QPushButton("Edit playlist")
-        self.edit_playlist.clicked.connect(self._edit_playlist)
+        self.edit_playlist.clicked.connect(lambda: self._open_text_file(self.playlist))
         self.playlist_value, self.choose_playlist = self._path_row(
             rows, "Playlist file", "Choose file…", self._browse_playlist, self.edit_playlist
         )
@@ -167,6 +168,10 @@ class Window(QWidget):
         activity_head.addStretch()
         self.count = QLabel(objectName="count")
         activity_head.addWidget(self.count)
+        self.open_report = QPushButton("Open failure report")
+        self.open_report.clicked.connect(lambda: self._open_text_file(self.failure_report))
+        self.open_report.hide()
+        activity_head.addWidget(self.open_report)
         layout.addLayout(activity_head)
         self.status = ElidedLabel("status")
         self.status.set_value("Ready")
@@ -235,25 +240,30 @@ class Window(QWidget):
             self.settings.setValue("output", directory)
             self._refresh()
 
-    def _edit_playlist(self):
-        # Ask for a text editor explicitly regardless of the playlist's extension.
+    def _open_text_file(self, path):
+        if path is None:
+            return
+        if not path.is_file():
+            self.status.set_value(f"File no longer available at {path}")
+            return
+        # Ask for a text editor explicitly regardless of the file's extension.
         try:
             from gi.repository import Gio, GLib
         except ImportError:
-            if self.playlist.suffix.lower() == ".txt":
-                if QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.playlist))):
+            if path.suffix.lower() == ".txt":
+                if QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                     return
-            self.status.set_value(f"Open {self.playlist} with a text editor to add links.")
+            self.status.set_value(f"Open {path} with a text editor.")
             return
 
         editor = Gio.AppInfo.get_default_for_type("text/plain", False)
         try:
-            if editor and editor.launch([Gio.File.new_for_path(str(self.playlist))], None):
+            if editor and editor.launch([Gio.File.new_for_path(str(path))], None):
                 return
         except GLib.Error as exc:
             self.status.set_value(f"Could not open the text editor. {exc.message}")
             return
-        self.status.set_value(f"Open {self.playlist} with a text editor to add links.")
+        self.status.set_value(f"Open {path} with a text editor.")
 
     def _open_output(self):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output))):
@@ -275,6 +285,8 @@ class Window(QWidget):
             self.status.set_value("The playlist file is missing. Choose a file to continue.")
             return
         self.log.clear()
+        self.failure_report = None
+        self.open_report.hide()
         self.totals = {"saved": 0, "skipped": 0, "error": 0}
         self.count.clear()
         self.current_track = ""
@@ -335,6 +347,10 @@ class Window(QWidget):
                     f"{self.totals['saved']} saved  ·  {self.totals['skipped']} skipped  ·  "
                     f"{self.totals['error']} failed"
                 )
+            elif kind == "failure_report":
+                self.failure_report = Path(value)
+                self.open_report.show()
+                lines.append(f"Failure report   {value}")
             elif kind in {"summary", "fatal"}:
                 self.current_track = ""
                 self.last_detail = value

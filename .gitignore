@@ -5,3 +5,5 @@ __pycache__/
 playlist.txt
 !/examples/playlist.txt
 .mixtape-press-history.txt
+failed-links.txt
+failed-links-[0-9]*.txt
