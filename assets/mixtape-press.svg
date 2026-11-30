@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+  <rect width="160" height="160" rx="24" fill="#183e33"/>
+  <g transform="translate(80 80)">
+    <g fill="none" stroke="#50836a">
+      <circle r="25"/>
+      <circle r="32"/>
+      <circle r="39"/>
+      <circle r="46"/>
+      <circle r="53"/>
+      <circle r="60"/>
+      <circle r="67"/>
+      <circle r="74"/>
+    </g>
+    <circle r="20" fill="#d8ef9e"/>
+    <circle r="3" fill="#183e33"/>
+  </g>
+</svg>

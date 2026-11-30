@@ -7,7 +7,8 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPalette, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPalette
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
     QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -17,6 +18,7 @@ from engine import run_batch
 from rename_dialog import RenameDialog
 
 
+ICON_PATH = Path(__file__).resolve().parent / "assets" / "mixtape-press.svg"
 DEFAULT_OUTPUT = Path.home() / "Music" / "Mixtape Press"
 STARTER_PLAYLIST = Path.home() / "Documents" / "Mixtape Press" / "playlist.txt"
 LOG_LIMIT = 500
@@ -60,21 +62,14 @@ class RecordArt(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.record = QSvgRenderer(str(ICON_PATH), self)
         self.setFixedSize(134, 80)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        center_x, center_y = 77, 59
-        for radius in range(25, 78, 7):
-            painter.setPen(QPen(QColor("#50836a"), 1))
-            painter.drawEllipse(QRectF(center_x - radius, center_y - radius, radius * 2, radius * 2))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#d8ef9e"))
-        painter.drawEllipse(QRectF(center_x - 20, center_y - 20, 40, 40))
-        painter.setBrush(QColor("#183e33"))
-        painter.drawEllipse(QRectF(center_x - 3, center_y - 3, 6, 6))
+        # Keep the record center at (77, 59) in the cropped header.
+        self.record.render(painter, QRectF(-3, -21, 160, 160))
 
 
 class ElidedLabel(QLabel):
@@ -104,7 +99,6 @@ class Window(QWidget):
     def __init__(self):
         super().__init__(objectName="window")
         self.setWindowTitle("Mixtape Press")
-        self.setWindowIcon(QIcon.fromTheme("audio-x-generic"))
         self.resize(710, 626)
         self.setMinimumSize(515, 490)
         self.settings = QSettings("Mixtape Press", "Mixtape Press")
@@ -382,6 +376,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Mixtape Press")
     app.setDesktopFileName("mixtape-press")
+    app.setWindowIcon(QIcon(str(ICON_PATH)))
     app.setStyle("Fusion")
     # The stylesheet uses light surfaces. Give Fusion controls the same base
     # palette, including table rows, headers, selections and combo box popups.
